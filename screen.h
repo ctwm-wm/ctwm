@@ -758,6 +758,7 @@ struct ScreenInfo {
 	int BorderTop;          ///< BorderTop config var
 	int BorderBottom;       ///< BorderBottom config var
 	int ThreeDBorderWidth;  ///< ThreeDBorderWidth config var
+	int IconImageSize;     ///< Longest side of a resized icon image
 	int IconBorderWidth;    ///< IconBorderWidth config var
 
 	/// Height of the title bar window.  Calculated from font height and
@@ -803,6 +804,7 @@ struct ScreenInfo {
 	bool  FocusRoot;
 
 	bool WarpCursor;    ///< WarpCursor config var.  \sa ScreenInfo.WarpCursorL
+	bool ResizeIconImages; ///< Resize iconification images
 	bool ForceIcon;     ///< ForceIcons config var
 	bool NoGrabServer;  ///< NoGrabServer config var
 	bool NoRaiseMove;   ///< NoRaiseOnMove config var

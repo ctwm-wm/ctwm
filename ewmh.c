@@ -959,7 +959,8 @@ static void EwmhHandle_NET_WM_ICONNotify(XPropertyEvent *event,
 	 * If there is no icon yet, we'll look at this property
 	 * later, if and when we do create an icon.
 	 */
-	if(!icon || icon->match != match_net_wm_icon) {
+	if(!icon || icon->match != match_net_wm_icon ||
+	                (Scr->ResizeIconImages && icon->w_not_ours)) {
 #ifdef DEBUG_EWMH
 		fprintf(stderr, "no icon, or not match_net_wm_icon\n");
 #endif /* DEBUG_EWMH */
@@ -967,6 +968,14 @@ static void EwmhHandle_NET_WM_ICONNotify(XPropertyEvent *event,
 	}
 
 	Image *image = EwmhGetIcon(Scr, twm_win);
+
+	if(!image) {
+		return;
+	}
+	if(Scr->ResizeIconImages) {
+		ReplaceIconImage(twm_win, image, match_net_wm_icon);
+		return;
+	}
 
 	/* TODO: de-duplicate with handling of XA_WM_HINTS */
 	{

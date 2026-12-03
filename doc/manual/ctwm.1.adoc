@@ -904,6 +904,13 @@ IconifyStyle `string`::
   or `"sweep"`. Tells ctwm to use some fancy graphical effects when iconifying
   windows.
 
+IconImageSize `pixels`::
+  Sets the longest side of the image shown on the desktop when a window is
+  iconified. With `ResizeIconImages` enabled, ctwm preserves the aspect ratio
+  and scales the transparency mask along with the image. The default is 32
+  pixels and the accepted range is 1 through 256. The icon title is sized
+  separately.
+
 IconJustification `string`::
   Where string is either `"left"`, `"center"` or `"right"`.
   Tells ctwm how to justify the icon image against the icon title (if any).
@@ -1634,6 +1641,11 @@ ReallyMoveInWorkspaceManager::
 ResizeFont `string`::
   This variable specifies the font to be used for in the dimensions window when
   resizing windows.  The default is ``fixed''.
+
+ResizeIconImages::
+  Enables resizing of desktop icon images to `IconImageSize`. By default,
+  ctwm uses images at their original size. Client-supplied icon windows keep
+  their own geometry.
 
 RestartPreviousState::
   This variable indicates that properties on client windows to attempt to

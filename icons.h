@@ -28,6 +28,7 @@ struct Icon {
 	Window      w;              /* the icon window */
 	OtpWinList *otp;            /* OnTopPriority info for the icon */
 	Window      bm_w;           /* the icon bitmap window */
+	bool        owns_resized_image;
 	Image       *image;         /* image icon structure */
 	int         x;              /* icon text x coordinate */
 	int         y;              /* icon text y coordiante */
@@ -75,6 +76,8 @@ void CreateIconWindow(TwmWindow *tmp_win, int def_x, int def_y);
 void DeleteIconsList(TwmWindow *tmp_win);
 void DeleteIcon(Icon *icon);
 void ReleaseIconImage(Icon *icon);
+Image *GetIconPixmapHint(TwmWindow *win, ColorPair colors);
+void ReplaceIconImage(TwmWindow *win, Image *image, Matchtype match);
 
 /* Handling for bringing them up or down */
 void IconUp(TwmWindow *tmp_win);

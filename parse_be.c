@@ -131,6 +131,7 @@ typedef struct _TwmKeyword {
 #define kw0_GrabServer                  76
 #define kw0_DontNameDecorations         77
 #define kw0_StrictWinNameEncoding       78
+#define kw0_ResizeIconImages            79
 
 #define kws_UsePPosition                1
 #define kws_IconFont                    2
@@ -193,6 +194,7 @@ typedef struct _TwmKeyword {
 #define kwn_BorderBottom                34
 #define kwn_BorderLeft                  35
 #define kwn_BorderRight                 36
+#define kwn_IconImageSize               37
 
 #define kwcl_BorderColor                1
 #define kwcl_IconManagerHighlight       2
@@ -301,6 +303,7 @@ static const TwmKeyword keytable[] = {
 	{ "iconifybyunmapping",     ICONIFY_BY_UNMAPPING, 0 },
 	{ "iconifyfunction",        ICONIFY_FUNCTION, 0 },
 	{ "iconifystyle",           SKEYWORD, kws_IconifyStyle },
+	{ "iconimagesize",          NKEYWORD, kwn_IconImageSize },
 	{ "iconjustification",      SKEYWORD, kws_IconJustification },
 	{ "iconmanagerbackground",  CLKEYWORD, kwcl_IconManagerBackground },
 	{ "iconmanagerdontshow",    ICONMGR_NOSHOW, 0 },
@@ -403,6 +406,7 @@ static const TwmKeyword keytable[] = {
 	{ "reallymoveinworkspacemanager",   KEYWORD, kw0_ReallyMoveInWorkspaceManager },
 	{ "resize",                 RESIZE, 0 },
 	{ "resizefont",             SKEYWORD, kws_ResizeFont },
+	{ "resizeiconimages",       KEYWORD, kw0_ResizeIconImages },
 	{ "restartpreviousstate",   KEYWORD, kw0_RestartPreviousState },
 	{ "reversecurrentworkspace", KEYWORD, kw0_ReverseCurrentWorkspace },
 	{ "right",                  SIJENUM, SIJ_RIGHT },
@@ -587,6 +591,12 @@ do_single_keyword(int keyword)
 
 		case kw0_AutoRelativeResize:
 			Scr->AutoRelativeResize = true;
+			return true;
+
+		case kw0_ResizeIconImages:
+			if(Scr->FirstTime) {
+				Scr->ResizeIconImages = true;
+			}
 			return true;
 
 		case kw0_ForceIcons:
@@ -1239,6 +1249,18 @@ do_number_keyword(int keyword, int num)
 		case kwn_BorderWidth:
 			if(Scr->FirstTime) {
 				Scr->BorderWidth = num;
+			}
+			return true;
+
+		case kwn_IconImageSize:
+			if(num < 1 || num > 256) {
+				twmrc_error_prefix();
+				fprintf(stderr, "IconImageSize must be between 1 and 256 pixels\n");
+				ParseError = true;
+				return true;
+			}
+			if(Scr->FirstTime) {
+				Scr->IconImageSize = num;
 			}
 			return true;
 

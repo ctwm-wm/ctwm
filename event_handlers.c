@@ -1302,6 +1302,7 @@ void HandlePropertyNotify(void)
 					}
 					else {
 						XDestroyWindow(dpy, icon->w);
+						icon->bm_w = None;
 					}
 
 					/*
@@ -1323,6 +1324,19 @@ void HandlePropertyNotify(void)
 					XSaveContext(dpy, icon->w, ScreenContext, (XPointer)Scr);
 					XDefineCursor(dpy, icon->w, Scr->IconCursor);
 				}
+			}
+
+			if(Scr->ResizeIconImages && icon && icon->w) {
+				if(Tmp_win->wmhints->flags & IconPixmapHint) {
+					if(!icon->w_not_ours) {
+						Image *image = GetIconPixmapHint(Tmp_win, icon->iconc);
+						if(image) {
+							ReplaceIconImage(Tmp_win, image, match_icon_pixmap_hint);
+						}
+					}
+					AutoPopupMaybe(Tmp_win);
+				}
+				break;
 			}
 
 			if(icon && icon->w &&
