@@ -1190,6 +1190,8 @@ InitScreenInfo(int scrnum, Window croot, int crootx, int crooty,
 	scr->FocusRoot = true;
 	scr->WarpCursor = false;
 	scr->ForceIcon = false;
+	scr->ResizeIconImages = false;
+	scr->IconImageSize = 32;
 	scr->NoGrabServer = true;
 	scr->NoRaiseMove = false;
 	scr->NoRaiseResize = false;

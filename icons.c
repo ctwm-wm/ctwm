@@ -441,6 +441,218 @@ mergeEntries(IconEntry *old, IconEntry *ie)
 
 
 /*
+ * Copy client-owned pixmaps so the icon can outlive changes to WM_HINTS.
+ */
+Image *
+GetIconPixmapHint(TwmWindow *win, ColorPair colors)
+{
+	Window root;
+	int x, y;
+	unsigned int width, height, border, depth;
+	Pixmap pixmap = win->wmhints->icon_pixmap;
+
+	if(!XGetGeometry(dpy, pixmap, &root, &x, &y, &width, &height, &border,
+	                 &depth)) {
+		return NULL;
+	}
+
+	Image *image = AllocImage();
+	if(!image) {
+		return NULL;
+	}
+	image->width = width;
+	image->height = height;
+	image->pixmap = XCreatePixmap(dpy, Scr->Root, width, height, Scr->d_depth);
+	if(depth == Scr->d_depth) {
+		XCopyArea(dpy, pixmap, image->pixmap, Scr->NormalGC, 0, 0,
+		          width, height, 0, 0);
+	}
+	else {
+		FB(colors.fore, colors.back);
+		XCopyPlane(dpy, pixmap, image->pixmap, Scr->NormalGC, 0, 0,
+		           width, height, 0, 0, 1);
+	}
+
+	Pixmap mask = win->wmhints->icon_mask;
+	if((win->wmhints->flags & IconMaskHint) &&
+	                XGetGeometry(dpy, mask, &root, &x, &y, &width, &height,
+	                             &border, &depth) && depth == 1) {
+		image->mask = XCreatePixmap(dpy, Scr->Root, width, height, 1);
+		GC gc = XCreateGC(dpy, image->mask, 0, NULL);
+		XCopyArea(dpy, mask, image->mask, gc, 0, 0, width, height, 0, 0);
+		XFreeGC(dpy, gc);
+	}
+	return image;
+}
+
+
+/*
+ * Nearest-neighbor scaling also works on the one-bit transparency mask.
+ * Sample both pixmaps in the image's coordinate space so their pixels align.
+ */
+static Pixmap
+ResizeIconPixmap(Pixmap pixmap, int source_width, int source_height,
+                 int width, int height)
+{
+	Window root;
+	int x, y;
+	unsigned int pix_width, pix_height, border, depth;
+
+	if(!XGetGeometry(dpy, pixmap, &root, &x, &y, &pix_width, &pix_height,
+	                 &border, &depth)) {
+		return None;
+	}
+
+	XImage *target = XCreateImage(dpy, Scr->d_visual, depth, ZPixmap, 0,
+	                             NULL, width, height, 32, 0);
+	if(!target) {
+		return None;
+	}
+	target->data = calloc(height, target->bytes_per_line);
+	XImage *source = target->data ? XGetImage(dpy, pixmap, 0, 0, pix_width,
+	                                        pix_height, AllPlanes, ZPixmap) : NULL;
+	Pixmap result = None;
+
+	if(source) {
+		for(y = 0; y < height; y++) {
+			int sy = (2 * y + 1) * source_height / (2 * height);
+			if(sy >= source->height) {
+				break;
+			}
+			for(x = 0; x < width; x++) {
+				int sx = (2 * x + 1) * source_width / (2 * width);
+				if(sx >= source->width) {
+					break;
+				}
+				XPutPixel(target, x, y, XGetPixel(source, sx, sy));
+			}
+		}
+
+		result = XCreatePixmap(dpy, Scr->Root, width, height, depth);
+		GC gc = XCreateGC(dpy, result, 0, NULL);
+		XPutImage(dpy, result, gc, target, 0, 0, 0, 0, width, height);
+		XFreeGC(dpy, gc);
+		XDestroyImage(source);
+	}
+	XDestroyImage(target);
+	return result;
+}
+
+
+/*
+ * Keep the resized frames on the Icon. Shared source images may also be
+ * used elsewhere, so leave the image cache intact.
+ */
+static void
+PrepareIconImage(Icon *icon)
+{
+	Image *source = icon->image;
+	icon->width = source->width;
+	icon->height = source->height;
+
+	int longest = icon->width > icon->height ? icon->width : icon->height;
+	if(!Scr->ResizeIconImages || longest == Scr->IconImageSize ||
+	                icon->width <= 0 || icon->height <= 0) {
+		return;
+	}
+
+	int width = (icon->width * Scr->IconImageSize + longest / 2) / longest;
+	int height = (icon->height * Scr->IconImageSize + longest / 2) / longest;
+	width = width > 0 ? width : 1;
+	height = height > 0 ? height : 1;
+
+	/* Animation frames share the bitmap window sized from the first frame. */
+	Image *resized = NULL;
+	Image **next = &resized;
+	Image *frame = source;
+	do {
+		Image *copy = AllocImage();
+		if(!copy) {
+			FreeImage(resized);
+			return;
+		}
+		*next = copy;
+		copy->width = width;
+		copy->height = height;
+		copy->pixmap = ResizeIconPixmap(frame->pixmap, frame->width,
+		                               frame->height, width, height);
+		if(frame->mask) {
+			copy->mask = ResizeIconPixmap(frame->mask, frame->width,
+			                              frame->height, width, height);
+		}
+		if(!copy->pixmap || (frame->mask && !copy->mask)) {
+			FreeImage(resized);
+			return;
+		}
+		next = &copy->next;
+		frame = frame->next;
+	} while(frame && frame != source);
+	if(frame == source) {
+		*next = resized;
+	}
+
+	ReleaseIconImage(icon);
+	icon->image = resized;
+	icon->owns_resized_image = true;
+	icon->width = width;
+	icon->height = height;
+}
+
+
+/*
+ * Refresh a ctwm-owned icon when the client replaces its image.
+ */
+void
+ReplaceIconImage(TwmWindow *win, Image *image, Matchtype match)
+{
+	Icon *icon = win->icon;
+	int old_width = icon->width;
+	int old_height = icon->height;
+	int old_border = icon->border_width;
+
+	ReleaseIconImage(icon);
+	icon->image = image;
+	icon->match = match;
+	PrepareIconImage(icon);
+
+	icon->border_width = (icon->has_title || icon->image->mask) ?
+	                     0 : Scr->IconBorderWidth;
+	if(icon->border_width != old_border) {
+		XSetWindowBorderWidth(dpy, icon->w, icon->border_width);
+	}
+	if(!icon->bm_w) {
+		icon->bm_w = XCreateSimpleWindow(dpy, icon->w, 0, 0, icon->width,
+		                                icon->height, 0, 0, 0);
+	}
+	else {
+		XResizeWindow(dpy, icon->bm_w, icon->width, icon->height);
+	}
+	XSetWindowBackgroundPixmap(dpy, icon->bm_w, icon->image->pixmap);
+	XShapeCombineMask(dpy, icon->bm_w, ShapeBounding, 0, 0, icon->image->mask,
+	                  ShapeSet);
+
+	if(!icon->has_title) {
+		icon->w_width = icon->width;
+		icon->w_height = icon->height;
+		XResizeWindow(dpy, icon->w, icon->w_width, icon->w_height);
+		XShapeCombineMask(dpy, icon->w, ShapeBounding, 0, 0, icon->image->mask,
+		                  ShapeSet);
+	}
+	RedoIconName(win);
+	/* RedoIconName already repositions icons with shrunken titles. */
+	if(win->icon_on && visible(win) &&
+	                !(icon->has_title && icon->title_shrunk && Scr->ShrinkIconTitles) &&
+	                (icon->width != old_width || icon->height != old_height ||
+	                 icon->border_width != old_border)) {
+		IconDown(win);
+		IconUp(win);
+	}
+	XClearWindow(dpy, icon->bm_w);
+	XMapWindow(dpy, icon->bm_w);
+}
+
+
+/*
  * Create the window scaffolding for an icon.  Called when we need to
  * make one, e.g. the first time a window is iconified.
  */
@@ -478,6 +690,7 @@ CreateIconWindow(TwmWindow *tmp_win, int def_x, int def_y)
 
 	icon->match   = match_none;
 	icon->image   = NULL;
+	icon->owns_resized_image = false;
 	icon->ir      = NULL;
 
 	tmp_win->forced = false;
@@ -508,47 +721,10 @@ CreateIconWindow(TwmWindow *tmp_win, int def_x, int def_y)
 	}
 #endif /* EWMH */
 
-	/* if the pixmap is still NULL, we didn't get one from the above code,
-	 * that could mean that ForceIcon was not set, or that the window
-	 * was not in the Icons list, now check the WM hints for an icon
-	 */
-	if(image == NULL && tmp_win->wmhints->flags & IconPixmapHint) {
-		unsigned int IconDepth, IconWidth, IconHeight;
-
-		if(XGetGeometry(dpy, tmp_win->wmhints->icon_pixmap,
-		                &JunkRoot, &JunkX, &JunkY, &IconWidth, &IconHeight, &JunkBW, &IconDepth)) {
-			image = AllocImage();
-			image->width  = IconWidth;
-			image->height = IconHeight;
-			image->pixmap = XCreatePixmap(dpy, Scr->Root, image->width,
-			                              image->height, Scr->d_depth);
-			if(IconDepth == Scr->d_depth)
-				XCopyArea(dpy, tmp_win->wmhints->icon_pixmap, image->pixmap, Scr->NormalGC,
-				          0, 0, image->width, image->height, 0, 0);
-			else
-				XCopyPlane(dpy, tmp_win->wmhints->icon_pixmap, image->pixmap, Scr->NormalGC,
-				           0, 0, image->width, image->height, 0, 0, 1);
-
-			icon->width   = image->width;
-			icon->height  = image->height;
-			icon->match   = match_icon_pixmap_hint;
-
-			if((tmp_win->wmhints->flags & IconMaskHint) &&
-			                XGetGeometry(dpy, tmp_win->wmhints->icon_mask,
-			                             &JunkRoot, &JunkX, &JunkY, &IconWidth, &IconHeight, &JunkBW, &IconDepth) &&
-			                (IconDepth == 1)) {
-				GC gc;
-
-				image->mask = XCreatePixmap(dpy, Scr->Root, IconWidth, IconHeight, 1);
-				if(image->mask) {
-					gc = XCreateGC(dpy, image->mask, 0, NULL);
-					if(gc) {
-						XCopyArea(dpy, tmp_win->wmhints->icon_mask, image->mask, gc,
-						          0, 0, IconWidth, IconHeight, 0, 0);
-						XFreeGC(dpy, gc);
-					}
-				}
-			}
+	if(image == NULL && (tmp_win->wmhints->flags & IconPixmapHint)) {
+		image = GetIconPixmapHint(tmp_win, icon->iconc);
+		if(image != NULL) {
+			icon->match = match_icon_pixmap_hint;
 			icon->image = image;
 		}
 	}
@@ -569,9 +745,38 @@ CreateIconWindow(TwmWindow *tmp_win, int def_x, int def_y)
 		icon->image   = image;
 	}
 
+	event_mask = 0;
+	if(tmp_win->wmhints->flags & IconWindowHint) {
+		icon->w = tmp_win->wmhints->icon_window;
+		if(tmp_win->forced ||
+		                XGetGeometry(dpy, icon->w, &JunkRoot, &JunkX, &JunkY,
+		                             (unsigned int *)&icon->w_width, (unsigned int *)&icon->w_height,
+		                             &JunkBW, &JunkDepth) == 0) {
+			icon->w = None;
+			tmp_win->wmhints->flags &= ~IconWindowHint;
+		}
+		else {
+			ReleaseIconImage(icon);
+			image = NULL;
+			icon->w_not_ours = true;
+			icon->width  = icon->w_width;
+			icon->height = icon->w_height;
+			icon->image  = NULL;
+		}
+	}
+	else {
+		icon->w = None;
+	}
+
+	if(!icon->w_not_ours && image != NULL) {
+		PrepareIconImage(icon);
+		image = icon->image;
+	}
+
 	if(image == NULL) {
-		icon->height = 0;
-		icon->width  = 0;
+		if(!icon->w_not_ours) {
+			icon->width = icon->height = 0;
+		}
 		valuemask    = 0;
 	}
 	else {
@@ -580,7 +785,7 @@ CreateIconWindow(TwmWindow *tmp_win, int def_x, int def_y)
 	}
 
 	icon->border_width = Scr->IconBorderWidth;
-	if(Scr->NoIconTitlebar ||
+	if(icon->w_not_ours || Scr->NoIconTitlebar ||
 	                LookInNameList(Scr->NoIconTitle, tmp_win->icon_name) ||
 	                LookInList(Scr->NoIconTitle, tmp_win->name, &tmp_win->class)) {
 		icon->w_width  = icon->width;
@@ -617,30 +822,6 @@ CreateIconWindow(TwmWindow *tmp_win, int def_x, int def_y)
 		if(icon->height) {
 			icon->border_width = 0;
 		}
-	}
-
-	event_mask = 0;
-	if(tmp_win->wmhints->flags & IconWindowHint) {
-		icon->w = tmp_win->wmhints->icon_window;
-		if(tmp_win->forced ||
-		                XGetGeometry(dpy, icon->w, &JunkRoot, &JunkX, &JunkY,
-		                             (unsigned int *)&icon->w_width, (unsigned int *)&icon->w_height,
-		                             &JunkBW, &JunkDepth) == 0) {
-			icon->w = None;
-			tmp_win->wmhints->flags &= ~IconWindowHint;
-		}
-		else {
-			image = NULL;
-			icon->w_not_ours = true;
-			icon->width  = icon->w_width;
-			icon->height = icon->w_height;
-			icon->image  = image;
-			icon->has_title = false;
-			event_mask = 0;
-		}
-	}
-	else {
-		icon->w = None;
 	}
 
 	if((image != NULL) &&
@@ -830,10 +1011,11 @@ DeleteIcon(Icon *icon)
 void
 ReleaseIconImage(Icon *icon)
 {
-	if(icon->match == match_icon_pixmap_hint ||
+	if(icon->owns_resized_image || icon->match == match_icon_pixmap_hint ||
 	                icon->match == match_net_wm_icon) {
 		FreeImage(icon->image);
 	}
+	icon->owns_resized_image = false;
 }
 
 
